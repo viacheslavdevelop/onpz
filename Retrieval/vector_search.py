@@ -1,5 +1,9 @@
 import json
+import os
 from pathlib import Path
+
+# Избегаем конфликта потоков OpenMP между faiss и PyTorch на macOS
+os.environ.setdefault("OMP_NUM_THREADS", "1")
 
 import faiss
 import numpy as np

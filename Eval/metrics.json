@@ -18,39 +18,43 @@
   },
   "generation": {
     "refusal_rate": 0.12,
-    "answer_accuracy_mean": null,
-    "hallucination_rate": null,
+    "answer_accuracy_mean": 2.0,
+    "hallucination_rate": 0.0,
     "n_answers": 25,
     "trap_refusal_correctness": 1.0
   },
   "top_k": {
     "5": {
       "tag": "baseline",
-      "answer_accuracy_mean": null,
-      "hallucination_rate": null,
+      "answer_accuracy_mean": 2.0,
+      "hallucination_rate": 0.0,
       "refusal_rate": 0.12
     },
     "3": {
       "tag": "top3",
-      "answer_accuracy_mean": null,
-      "hallucination_rate": null,
+      "answer_accuracy_mean": 1.92,
+      "hallucination_rate": 0.0,
       "refusal_rate": 0.12
     },
     "10": {
       "tag": "top10",
-      "answer_accuracy_mean": null,
-      "hallucination_rate": null,
+      "answer_accuracy_mean": 1.88,
+      "hallucination_rate": 0.0,
       "refusal_rate": 0.12
     }
   },
   "abbrev": {
     "baseline": {
       "recall_at_5": 1.0,
-      "mrr_at_5": 0.871
+      "mrr_at_5": 1.0,
+      "vector_mrr_at_5": 0.547,
+      "n_queries": 5
     },
     "expanded": {
       "recall_at_5": 1.0,
-      "mrr_at_5": 0.848
+      "mrr_at_5": 1.0,
+      "vector_mrr_at_5": 0.557,
+      "n_queries": 5
     }
   }
 }

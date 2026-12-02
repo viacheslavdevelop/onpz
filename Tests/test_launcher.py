@@ -159,7 +159,9 @@ class DiscoverServerTest(unittest.TestCase):
 
     def test_not_found_has_install_hint(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            with patch("run_app.shutil.which", return_value=None):
+            with patch("run_app.shutil.which", return_value=None), patch(
+                "run_app.candidate_server_paths", return_value=[]
+            ):
                 with self.assertRaises(run_app.LaunchError) as ctx:
                     run_app.discover_llama_server("", Path(tmp))
         self.assertIn("llama-server не найден", str(ctx.exception))

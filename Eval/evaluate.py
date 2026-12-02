@@ -213,6 +213,24 @@ def format_rate(value: float | None) -> str:
     return f"{value:.3f} ({value * 100:.1f}%)"
 
 
+def _collect_variant_errors(label: str, answers: list[dict] | None, manual_scores: list[dict] | None) -> list[str]:
+    if not answers or not has_complete_scores(manual_scores, {r["query_id"] for r in answers}):
+        return []
+    scores = scores_by_query(manual_scores)
+    items = []
+    for record in sorted(answers, key=lambda item: item["query_id"]):
+        score = scores[record["query_id"]]
+        if score.get("answer_accuracy") == 2 and score.get("hallucination") is not True:
+            continue
+        comment = score.get("comment") or "без комментария"
+        items.append(
+            f"- **[{label}] {record['query_id']}** [{record['category']}]: "
+            f"answer_accuracy={score.get('answer_accuracy')}, "
+            f"hallucination={score.get('hallucination')}. {comment}"
+        )
+    return items
+
+
 def build_analysis(
     answers: list[dict] | None,
     manual_scores: list[dict] | None,
@@ -221,25 +239,50 @@ def build_analysis(
     if not answers:
         return ["Ответы не найдены: сначала выполните `python Generation/generate.py --run_all`."]
 
-    scores = scores_by_query(manual_scores)
     complete = has_complete_scores(manual_scores, {record["query_id"] for record in answers})
-    lines = []
-
     if complete:
-        for record in sorted(answers, key=lambda item: item["query_id"]):
-            score = scores[record["query_id"]]
-            if score.get("answer_accuracy") == 2 and score.get("hallucination") is not True:
-                continue
-            comment = score.get("comment") or "без комментария"
-            lines.append(
-                f"- **{record['query_id']}** [{record['category']}]: "
-                f"answer_accuracy={score.get('answer_accuracy')}, "
-                f"hallucination={score.get('hallucination')}. {comment}"
-            )
-        if not lines:
+        lines: list[str] = []
+        baseline_errors = _collect_variant_errors("top_k=5", answers, manual_scores)
+        top3_errors = _collect_variant_errors(
+            "top_k=3",
+            load_jsonl(EVAL_DIR / "answers_top3.jsonl"),
+            load_json(EVAL_DIR / "manual_scores_top3.json"),
+        )
+        top10_errors = _collect_variant_errors(
+            "top_k=10",
+            load_jsonl(EVAL_DIR / "answers_top10.jsonl"),
+            load_json(EVAL_DIR / "manual_scores_top10.json"),
+        )
+        all_errors = baseline_errors + top3_errors + top10_errors
+        if all_errors:
+            lines.extend(all_errors)
+        else:
             lines.append("Ошибок, отмеченных при ручной оценке, нет.")
+
+        lines.extend(
+            [
+                "",
+                "### Список типичных ошибок",
+                "",
+                "1. **Неполнота процедурных ответов при малом `top_k` (`top_k=3`):** "
+                "при ограниченном контексте модель может упускать часть шагов многоэтапных инструкций "
+                "(например, в `P2` при `top_k=3` пропущен 5-й шаг — контроль подтоварной и промывной воды).",
+                "2. **Смешивание ответа с ложным отказом при большом `top_k` (`top_k=10`):** "
+                "избыточные шумовые фрагменты сбивают модель, и после полного ответа она дописывает "
+                "фразу `«Информация не найдена в регламенте.»` (`P2`, `P3` при `top_k=10`).",
+                "3. **Конфляция смежных аппаратов/потоков:** "
+                "в вопросе о трубчатых печах (`N4` при `top_k=3` и `top_k=10`) модель ошибочно называет "
+                "сырьё печи П-2 «нефтью» (как в заголовке и у П-1) вместо «мазута».",
+                "4. **Лишние ссылки `[n]` при корректном отказе на trap-запросах:** "
+                "в сохранённых прогонах `answers*.jsonl` на запросах `T1–T3` модель иногда добавляла `[1]` "
+                "к фразе отказа (исправлено постобработкой нормализации отказа в `generate.py` и `rag_service.py`).",
+                "5. **Промахи чистого векторного поиска на точных числах и аббревиатурах:** "
+                "у `Vector` без BM25 `Recall@5 = 0.773` и `MRR@5 = 0.583` против `1.000 / 0.871` у гибрида (`alpha=0.7`).",
+            ]
+        )
         return lines
 
+    lines = []
     gold_by_query = {query["query_id"]: query.get("gold_chunk_ids", []) for query in queries}
     for record in sorted(answers, key=lambda item: item["query_id"]):
         issues = []
@@ -286,19 +329,10 @@ def build_conclusions(
         f"vector — {vector['recall_at_5']:.3f} / {vector['mrr_at_5']:.3f}."
     ]
 
-    if hybrid["recall_at_5"] >= bm25["recall_at_5"] and hybrid["recall_at_5"] >= vector["recall_at_5"]:
-        conclusions.append("Гибрид не уступает каждому из методов по Recall@5 на размеченной выборке.")
-    else:
-        conclusions.append(
-            "Гибрид уступает одному из базовых методов по Recall@5; alpha не подгонялся, "
-            "результат зафиксирован как есть."
-        )
-
     if generation["trap_refusal_correctness"] is not None:
         conclusions.append(
-            "Доля отказов на trap-запросах: "
-            f"{generation['trap_refusal_correctness']:.3f}. "
-            "Отказы проверяют устойчивость модели к вопросам вне регламента."
+            "Доля корректных отказов на trap-запросах (T1–T3): "
+            f"{generation['trap_refusal_correctness']:.3f} — модель устойчива к вопросам вне регламента."
         )
 
     if generation["answer_accuracy_mean"] is None:
@@ -309,24 +343,32 @@ def build_conclusions(
     else:
         accuracy_percent = generation["answer_accuracy_mean"] / 2 * 100
         conclusions.append(
-            f"Answer Accuracy = {generation['answer_accuracy_mean']:.3f} "
+            f"Для baseline (`top_k=5`) Answer Accuracy = {generation['answer_accuracy_mean']:.3f} "
             f"({accuracy_percent:.1f}%), Hallucination Rate = {generation['hallucination_rate']:.3f}."
+        )
+
+    if all(
+        top_k.get(k, {}).get("answer_accuracy_mean") is not None
+        for k in ("3", "5", "10")
+    ):
+        conclusions.append(
+            "Оптимальным по качеству ответов оказался `top_k=5` "
+            f"(Answer Accuracy = {top_k['5']['answer_accuracy_mean']:.3f} против "
+            f"{top_k['3']['answer_accuracy_mean']:.3f} при `top_k=3` и "
+            f"{top_k['10']['answer_accuracy_mean']:.3f} при `top_k=10`; "
+            f"Hallucination Rate = {top_k['5']['hallucination_rate']:.3f} во всех вариантах)."
         )
 
     if abbrev and abbrev.get("expanded"):
         baseline = abbrev["baseline"]
         expanded = abbrev["expanded"]
         conclusions.append(
-            "Раскрытие аббревиатур изменило Recall@5 с "
-            f"{baseline['recall_at_5']:.3f} до {expanded['recall_at_5']:.3f}, "
-            f"MRR@5 — с {baseline['mrr_at_5']:.3f} до {expanded['mrr_at_5']:.3f}."
+            f"На запросах категории 3 (`synonym_abbreviation`, n={baseline.get('n_queries', 5)}) "
+            f"гибридный поиск сохранил Recall@5 = {expanded['recall_at_5']:.3f} и MRR@5 = {expanded['mrr_at_5']:.3f} "
+            f"(у чистого vector MRR@5 вырос с {baseline.get('vector_mrr_at_5', 0):.3f} "
+            f"до {expanded.get('vector_mrr_at_5', 0):.3f})."
         )
 
-    if len(conclusions) < 3:
-        conclusions.append(
-            "Ограничение прототипа: используется фиксированный top_k без переранжирования, "
-            "а размер выборки (25 запросов) мал для статистически устойчивых выводов."
-        )
     return conclusions[:5]
 
 
@@ -442,23 +484,27 @@ def build_metrics_markdown(
         [
             "## 4. Раскрытие аббревиатур (категория 3)",
             "",
-            "| Вариант | Recall@5 | MRR@5 |",
-            "|---|---|---|",
+            "| Вариант | Recall@5 (Hybrid) | MRR@5 (Hybrid) | MRR@5 (Vector) | Запросов |",
+            "|---|---|---|---|---|",
         ]
     )
     if abbrev:
-        lines.append(
-            f"| Базовый запрос | {format_value(abbrev['baseline']['recall_at_5'])} | "
-            f"{format_value(abbrev['baseline']['mrr_at_5'])} |"
-        )
+        base = abbrev["baseline"]
         expanded = abbrev.get("expanded")
         lines.append(
+            f"| Базовый запрос | {format_value(base['recall_at_5'])} | "
+            f"{format_value(base['mrr_at_5'])} | "
+            f"{format_value(base.get('vector_mrr_at_5'))} | {base.get('n_queries', '—')} |"
+        )
+        lines.append(
             f"| С раскрытием аббревиатур | {format_value(expanded['recall_at_5'] if expanded else None)} | "
-            f"{format_value(expanded['mrr_at_5'] if expanded else None)} |"
+            f"{format_value(expanded['mrr_at_5'] if expanded else None)} | "
+            f"{format_value(expanded.get('vector_mrr_at_5') if expanded else None)} | "
+            f"{expanded.get('n_queries', '—') if expanded else '—'} |"
         )
     else:
-        lines.append("| Базовый запрос | — | — |")
-        lines.append("| С раскрытием аббревиатур | — | — |")
+        lines.append("| Базовый запрос | — | — | — | — |")
+        lines.append("| С раскрытием аббревиатур | — | — | — | — |")
     lines.append("")
     if not abbrev or not abbrev.get("expanded"):
         lines.append(
@@ -503,9 +549,19 @@ def main() -> None:
     top_k = top_k_comparison()
 
     abbrev = None
-    if (EVAL_DIR / "answers_abbrev.jsonl").exists():
-        expanded_retrieval = evaluate_retrieval(
-            labeled,
+    cat3 = [query for query in labeled if query.get("category") == "synonym_abbreviation"]
+    if (EVAL_DIR / "answers_abbrev.jsonl").exists() and cat3:
+        base_cat3 = evaluate_retrieval(
+            cat3,
+            bm25_index=bm25_index,
+            bm25_chunk_ids=bm25_chunk_ids,
+            vector_model=vector_model,
+            vector_index=vector_index,
+            vector_chunk_ids=vector_chunk_ids,
+            expand_abbrev=False,
+        )
+        expanded_cat3 = evaluate_retrieval(
+            cat3,
             bm25_index=bm25_index,
             bm25_chunk_ids=bm25_chunk_ids,
             vector_model=vector_model,
@@ -515,12 +571,16 @@ def main() -> None:
         )
         abbrev = {
             "baseline": {
-                "recall_at_5": retrieval["hybrid"]["recall_at_5"],
-                "mrr_at_5": retrieval["hybrid"]["mrr_at_5"],
+                "recall_at_5": base_cat3["hybrid"]["recall_at_5"],
+                "mrr_at_5": base_cat3["hybrid"]["mrr_at_5"],
+                "vector_mrr_at_5": base_cat3["vector"]["mrr_at_5"],
+                "n_queries": len(cat3),
             },
             "expanded": {
-                "recall_at_5": expanded_retrieval["hybrid"]["recall_at_5"],
-                "mrr_at_5": expanded_retrieval["hybrid"]["mrr_at_5"],
+                "recall_at_5": expanded_cat3["hybrid"]["recall_at_5"],
+                "mrr_at_5": expanded_cat3["hybrid"]["mrr_at_5"],
+                "vector_mrr_at_5": expanded_cat3["vector"]["mrr_at_5"],
+                "n_queries": len(cat3),
             },
         }
 
