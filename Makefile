@@ -1,6 +1,6 @@
 PYTHON ?= .venv/bin/python
 
-.PHONY: install ingest check test lint format eval api ui
+.PHONY: install ingest check test lint format eval api ui up
 
 install:
 	$(PYTHON) -m pip install -e ".[dev]"
@@ -28,3 +28,6 @@ api:
 
 ui:
 	$(PYTHON) -m onpz_rag.cli ui
+
+up:
+	$(PYTHON) -m onpz_rag.cli up

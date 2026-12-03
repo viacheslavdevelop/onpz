@@ -57,32 +57,35 @@ onpz ingest
 
 Команда разобьёт документы из `data/processed/` на чанки и сохранит `chunks.jsonl`, `bm25_tokens.json`, `faiss_index.bin` и `faiss_chunk_ids.json` в `data/index/`.
 
-### 3. Запуск LLM-сервера
+### 3. Запуск одной командой (`llama-server` + UI/API)
 
 ```bash
+# Поднять llama-server + Gradio UI и открыть браузер:
+onpz up
+# или через Makefile:
+make up
+
+# Без обращения к HuggingFace Hub (локальный кэш):
+onpz up --offline
+
+# Поднять llama-server + FastAPI вместо Gradio:
+onpz up --mode api
+```
+
+По `Ctrl+C` процесс корректно останавливает запущенный им `llama-server`. Если `llama-server` уже запущен на `127.0.0.1:8080`, `onpz up` переиспользует его.
+
+### 4. Ручной запуск по отдельности (при необходимости)
+
+```bash
+# Терминал 1: LLM
 llama-server -m Models/T-lite-it-2.1-Q4_K_M.gguf -c 8192 -ngl 99 -fa on --jinja --host 127.0.0.1 --port 8080
-```
 
-Проверка состояния индексов и LLM:
-
-```bash
+# Терминал 2: проверка и запуск
 onpz check
-```
-
-### 4. Использование
-
-```bash
-# Вопрос из CLI
 onpz ask "Какое давление поддерживается в отбензинивающей колонне К-1?"
-
-# Только поиск контекста без LLM
 onpz ask "Какое давление в К-1?" --retrieve-only
-
-# REST API (FastAPI + Swagger на /docs)
 onpz api
-
-# Веб-интерфейс (Gradio)
-onpz ui
+onpz ui --browser
 ```
 
 ### Docker Compose

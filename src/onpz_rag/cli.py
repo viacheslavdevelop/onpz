@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 import typer
 import uvicorn
@@ -13,6 +14,7 @@ from onpz_rag.evaluation.runner import run_evaluation
 from onpz_rag.generation.llm_client import LLMClient
 from onpz_rag.generation.service import RAGService
 from onpz_rag.ingestion.pipeline import run_ingestion
+from onpz_rag.launcher import LaunchError, run_stack
 from onpz_rag.ui.app import launch_ui
 
 app = typer.Typer(help="ONPZ RAG CLI: ingestion, retrieval, QA, evaluation, API, and UI.")
@@ -132,6 +134,52 @@ def ui(
     """Start the Gradio web interface."""
     settings = load_settings(config)
     launch_ui(host=host, port=port, share=share, inbrowser=browser, settings=settings)
+
+
+@app.command()
+def up(
+    mode: Literal["ui", "api"] = typer.Option("ui", "--mode", help="Run 'ui' or 'api'"),
+    llama_server: str | None = typer.Option(None, "--llama-server"),
+    model: str | None = typer.Option(None, "--model"),
+    llama_host: str = typer.Option("127.0.0.1", "--llama-host"),
+    llama_port: int = typer.Option(8080, "--llama-port"),
+    ctx_size: int = typer.Option(8192, "--ctx-size"),
+    ngl: int | None = typer.Option(None, "--ngl"),
+    no_flash_attn: bool = typer.Option(False, "--no-flash-attn"),
+    timeout: float = typer.Option(120.0, "--timeout"),
+    host: str | None = typer.Option(None, "--host"),
+    port: int | None = typer.Option(None, "--port"),
+    share: bool = typer.Option(False, "--share"),
+    no_browser: bool = typer.Option(False, "--no-browser"),
+    offline: bool = typer.Option(False, "--offline"),
+    config: Path | None = typer.Option(None, "--config"),
+) -> None:
+    """Start llama-server and UI/API together with a single command."""
+    settings = load_settings(config)
+    if offline:
+        settings.retrieval.local_files_only = True
+    try:
+        run_stack(
+            mode=mode,
+            settings=settings,
+            llama_server=llama_server,
+            model=model,
+            llama_host=llama_host,
+            llama_port=llama_port,
+            ctx_size=ctx_size,
+            ngl=ngl,
+            flash_attn=not no_flash_attn,
+            timeout_s=timeout,
+            ui_host=host if mode == "ui" else None,
+            ui_port=port if mode == "ui" else None,
+            api_host=host if mode == "api" else None,
+            api_port=port if mode == "api" else None,
+            share=share,
+            inbrowser=not no_browser,
+        )
+    except LaunchError as exc:
+        typer.echo(f"Ошибка запуска: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
 
 
 @app.command()
