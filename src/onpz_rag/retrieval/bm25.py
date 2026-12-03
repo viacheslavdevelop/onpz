@@ -41,6 +41,5 @@ class BM25Retriever:
             reverse=True,
         )
         return [
-            SearchHit(chunk_id=chunk_id, score=float(score))
-            for chunk_id, score in ranked[:top_k]
+            SearchHit(chunk_id=chunk_id, score=float(score)) for chunk_id, score in ranked[:top_k]
         ]

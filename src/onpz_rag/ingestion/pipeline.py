@@ -74,9 +74,7 @@ def run_ingestion(settings: Settings) -> IngestionReport:
     index = faiss.IndexFlatIP(vectors.shape[1])
     index.add(np.ascontiguousarray(vectors))
     faiss.write_index(index, str(settings.faiss_index_path))
-    settings.faiss_ids_path.write_text(
-        json.dumps(chunk_ids, ensure_ascii=False), encoding="utf-8"
-    )
+    settings.faiss_ids_path.write_text(json.dumps(chunk_ids, ensure_ascii=False), encoding="utf-8")
 
     by_type: dict[str, int] = {}
     for chunk in chunks:

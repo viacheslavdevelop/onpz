@@ -72,7 +72,8 @@ class LLMClient:
         status = self.probe(timeout_s=min(self.config.timeout_s, 10.0))
         if not status.ok or not status.model:
             raise RuntimeError(
-                f"LLM недоступна ({status.error}). Проверьте сервер по адресу {self.config.base_url}."
+                f"LLM недоступна ({status.error}). "
+                f"Проверьте сервер по адресу {self.config.base_url}."
             )
         return status.model
 
@@ -114,9 +115,7 @@ class LLMClient:
                         continue
                     raise RuntimeError(f"Не удалось подключиться к LLM: {exc}") from exc
                 except httpx.TimeoutException as exc:
-                    raise RuntimeError(
-                        f"LLM не ответила за {self.config.timeout_s:.0f} с"
-                    ) from exc
+                    raise RuntimeError(f"LLM не ответила за {self.config.timeout_s:.0f} с") from exc
 
                 if response.status_code >= 500:
                     last_error = RuntimeError(
@@ -162,9 +161,7 @@ class LLMClient:
         latency_s = time.perf_counter() - started_at
 
         if response.is_error:
-            raise RuntimeError(
-                f"LLM вернула HTTP {response.status_code}: {response.text[:500]}"
-            )
+            raise RuntimeError(f"LLM вернула HTTP {response.status_code}: {response.text[:500]}")
 
         try:
             data = response.json()

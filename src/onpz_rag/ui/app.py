@@ -200,9 +200,7 @@ def build_ui(
                     "role": "assistant",
                     "content": f"⚠️ Ошибка генерации: {exc}",
                 }
-                status_md = format_llm_status(
-                    svc.llm_client.probe(timeout_s=1.0), cfg.llm.base_url
-                )
+                status_md = format_llm_status(svc.llm_client.probe(timeout_s=1.0), cfg.llm.base_url)
                 yield (
                     messages,
                     "⚠️ Ответ не получен.",
@@ -242,9 +240,7 @@ def build_ui(
                 refused=refused,
                 answer=final_answer,
             )
-            status_ok = format_llm_status(
-                svc.llm_client.probe(timeout_s=1.0), cfg.llm.base_url
-            )
+            status_ok = format_llm_status(svc.llm_client.probe(timeout_s=1.0), cfg.llm.base_url)
             yield (
                 messages,
                 meta_text,
@@ -255,7 +251,13 @@ def build_ui(
             )
 
         def clear_chat() -> tuple:
-            return [], "", "_Задайте вопрос, чтобы увидеть источники._", gr.update(visible=False), ""
+            return (
+                [],
+                "",
+                "_Задайте вопрос, чтобы увидеть источники._",
+                gr.update(visible=False),
+                "",
+            )
 
         inputs = [question_box, chatbot, top_k, alpha, method, expand_abbrev, show_context]
         outputs = [chatbot, meta_md, sources_md, context_acc, context_code, llm_status]

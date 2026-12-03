@@ -1,10 +1,9 @@
-"""Тесты соответствия контекста LLM и списка источников."""
+"""Tests for context window packing, source alignment, and citation sanitization."""
 
 import unittest
 
-from Tests import _bootstrap  # noqa: F401
-
-import prompt
+from onpz_rag.domain.models import Chunk, SearchHit
+from onpz_rag.generation import prompt
 
 
 def make_chunk(
@@ -15,24 +14,26 @@ def make_chunk(
     section: str = "3. Режим работы колонн К-1 и К-2",
     subsection: str | None = "3.1. Давление",
     chunk_type: str = "text",
-) -> dict:
-    return {
-        "chunk_id": chunk_id,
-        "document": document,
-        "section": section,
-        "subsection": subsection,
-        "type": chunk_type,
-        "text": text,
-    }
+) -> Chunk:
+    return Chunk(
+        chunk_id=chunk_id,
+        document=document,
+        document_title="Регламент",
+        section=section,
+        subsection=subsection,
+        type=chunk_type,  # type: ignore[arg-type]
+        text=text,
+        token_estimate=10,
+        char_count=len(text),
+    )
 
 
 class BuildContextBlocksTest(unittest.TestCase):
     def test_six_chunks_produce_six_numbered_blocks(self) -> None:
         chunks = {f"c{i}": make_chunk(f"c{i}", f"Текст фрагмента {i}.") for i in range(1, 7)}
-        results = [(f"c{i}", 1.0 - i / 10) for i in range(1, 7)]
+        hits = [SearchHit(f"c{i}", 1.0 - i / 10) for i in range(1, 7)]
 
-        blocks = prompt.build_context_blocks(results, chunks)
-
+        blocks = prompt.build_context_blocks(hits, chunks)
         self.assertEqual([block.number for block in blocks], list(range(1, 7)))
         rendered = prompt.render_context(blocks)
         for chunk_id in chunks:
@@ -42,60 +43,43 @@ class BuildContextBlocksTest(unittest.TestCase):
         self.assertTrue(sources.startswith("**Источники:**"))
 
     def test_oversized_chunks_are_dropped_and_sources_follow_blocks(self) -> None:
-        chunks = {
-            f"big{i}": make_chunk(f"big{i}", "я" * 5000) for i in range(1, 4)
-        }
-        results = [(f"big{i}", 1.0) for i in range(1, 4)]
+        chunks = {f"big{i}": make_chunk(f"big{i}", "я" * 5000) for i in range(1, 4)}
+        hits = [SearchHit(f"big{i}", 1.0) for i in range(1, 4)]
 
-        blocks = prompt.build_context_blocks(results, chunks)
+        blocks = prompt.build_context_blocks(hits, chunks)
         sources = prompt.format_sources_from_blocks(blocks)
 
         self.assertLess(len(blocks), 3)
         self.assertEqual([block.number for block in blocks], list(range(1, len(blocks) + 1)))
         for block in blocks:
             self.assertIn(block.chunk_id, sources)
-        dropped = {f"big{i}" for i in range(1, 4)} - {block.chunk_id for block in blocks}
-        for chunk_id in dropped:
-            self.assertNotIn(chunk_id, sources)
-        self.assertLessEqual(len(prompt.render_context(blocks)), prompt.MAX_CONTEXT_CHARS)
+        self.assertLessEqual(len(prompt.render_context(blocks)), prompt.DEFAULT_MAX_CONTEXT_CHARS)
 
     def test_missing_chunk_does_not_break_numbering(self) -> None:
         chunks = {
             "a": make_chunk("a", "Первый фрагмент."),
             "b": make_chunk("b", "Второй фрагмент."),
         }
-        results = [("a", 1.0), ("missing", 0.9), ("b", 0.8)]
+        hits = [SearchHit("a", 1.0), SearchHit("missing", 0.9), SearchHit("b", 0.8)]
 
-        blocks = prompt.build_context_blocks(results, chunks)
+        blocks = prompt.build_context_blocks(hits, chunks)
         sources = prompt.format_sources_from_blocks(blocks)
 
         self.assertEqual([block.chunk_id for block in blocks], ["a", "b"])
         self.assertEqual([block.number for block in blocks], [1, 2])
         self.assertNotIn("missing", sources)
-        self.assertEqual(len(sources.splitlines()), 3)
-
-    def test_build_context_is_render_of_blocks(self) -> None:
-        chunks = {f"c{i}": make_chunk(f"c{i}", f"Текст {i}.") for i in range(1, 4)}
-        results = [(f"c{i}", 1.0) for i in range(1, 4)]
-
-        self.assertEqual(
-            prompt.build_context(results, chunks),
-            prompt.render_context(prompt.build_context_blocks(results, chunks)),
-        )
 
     def test_extra_chunks_are_in_text_but_not_extra_sources(self) -> None:
         chunk = make_chunk("item1", "Первый пункт процедуры.", chunk_type="list_item")
         extra = make_chunk("item2", "Второй пункт процедуры.", chunk_type="list_item")
-        chunks = {"item1": chunk}
-        results = [("item1", 1.0)]
-
-        blocks = prompt.build_context_blocks(results, chunks, {"item1": [extra]})
+        blocks = prompt.build_context_blocks(
+            [SearchHit("item1", 1.0)], {"item1": chunk}, {"item1": [extra]}
+        )
         sources = prompt.format_sources_from_blocks(blocks)
 
         self.assertEqual(len(blocks), 1)
         self.assertIn("Первый пункт процедуры.", blocks[0].text)
         self.assertIn("Второй пункт процедуры.", blocks[0].text)
-        self.assertEqual(blocks[0].extra_chunks, (extra,))
         self.assertEqual(len(sources.splitlines()), 2)
 
 

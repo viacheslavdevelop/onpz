@@ -43,9 +43,7 @@ class VectorRetriever:
         return cls(model=model, index=index, chunk_ids=chunk_ids)
 
     def encode(self, texts: list[str]) -> np.ndarray:
-        vectors = self._model.encode(
-            texts, convert_to_numpy=True, normalize_embeddings=True
-        )
+        vectors = self._model.encode(texts, convert_to_numpy=True, normalize_embeddings=True)
         return np.ascontiguousarray(vectors.astype("float32"))
 
     def search(self, query: str, top_k: int = 5) -> list[SearchHit]:

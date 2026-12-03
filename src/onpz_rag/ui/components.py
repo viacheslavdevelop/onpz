@@ -76,10 +76,7 @@ def render_sources_markdown(sources: list[SourceCard], method: str = "hybrid") -
 
         section = f"{header}\n\n{meta}\n\n{body}"
         if source.expanded_text.strip():
-            section += (
-                "\n\n_Соседние пункты процедуры:_\n\n"
-                f"{source.expanded_text.strip()}"
-            )
+            section += f"\n\n_Соседние пункты процедуры:_\n\n{source.expanded_text.strip()}"
         blocks.append(section)
     return "\n\n---\n\n".join(blocks)
 
@@ -132,14 +129,9 @@ def format_meta(
 def build_assistant_content(answer: str, refused: bool, sources: list[SourceCard]) -> str:
     sources_line = compact_sources_line(sources)
     if refused:
-        return (
-            f"> {answer}\n\n"
-            "_Модель не нашла ответа в переданном контексте._\n\n"
-            f"{sources_line}"
-        )
+        return f"> {answer}\n\n_Модель не нашла ответа в переданном контексте._\n\n{sources_line}"
     if not answer:
         return (
-            "⚠️ Модель вернула пустой ответ. Попробуйте переформулировать вопрос.\n\n"
-            f"{sources_line}"
+            f"⚠️ Модель вернула пустой ответ. Попробуйте переформулировать вопрос.\n\n{sources_line}"
         )
     return f"{answer}\n\n{sources_line}"
