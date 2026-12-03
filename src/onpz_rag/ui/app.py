@@ -22,15 +22,44 @@ from onpz_rag.ui.components import (
     render_sources_markdown,
 )
 
+CATEGORY_TITLES = {
+    "factual": "Фактологические",
+    "procedural": "Процедурные",
+    "synonym_abbreviation": "Синонимы и аббревиатуры",
+    "numeric_tabular": "Числовые и табличные",
+    "trap": "Ловушки (ответа нет)",
+}
 
-def _load_sample_questions(dataset_path: Path, limit: int = 8) -> list[str]:
+
+def load_example_queries(dataset_path: Path) -> list[dict]:
+    """Load sample questions (without reference answers) from dataset JSON."""
     if not dataset_path.is_file():
         return []
     try:
         items = json.loads(dataset_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
-    return [item["query_text"] for item in items if item.get("query_text")][:limit]
+    return [item for item in items if item.get("query_text")]
+
+
+def category_choices(queries: list[dict]) -> list[tuple[str, str]]:
+    """Return (label, key) category pairs preserving dataset order."""
+    seen: list[str] = []
+    for query in queries:
+        category = query.get("category")
+        if category and category not in seen:
+            seen.append(category)
+    return [
+        (CATEGORY_TITLES.get(category, category), category)
+        for category in seen
+        if category in CATEGORY_TITLES
+    ]
+
+
+def example_choices(queries: list[dict], category: str | None) -> list[str]:
+    if category is None:
+        return [query["query_text"] for query in queries]
+    return [query["query_text"] for query in queries if query.get("category") == category]
 
 
 def build_ui(
@@ -39,7 +68,10 @@ def build_ui(
     settings: Settings | None = None,
 ) -> gr.Blocks:
     cfg = settings or (service.settings if service is not None else load_settings())
-    samples = _load_sample_questions(cfg.eval_dataset_path)
+    queries = load_example_queries(cfg.eval_dataset_path)
+    categories = category_choices(queries)
+    default_category = categories[0][1] if categories else None
+    default_questions = example_choices(queries, default_category)
 
     def get_svc() -> RAGService:
         nonlocal service
@@ -88,16 +120,32 @@ def build_ui(
                 llm_status = gr.Markdown("Проверка соединения…")
                 check_button = gr.Button("Проверить соединение")
 
-                if samples:
+                if queries:
                     gr.Markdown("### Примеры запросов")
+                    if categories:
+                        category_dropdown = gr.Dropdown(
+                            choices=categories,
+                            value=default_category,
+                            label="Категория",
+                        )
+                    else:
+                        category_dropdown = None
                     example_dropdown = gr.Dropdown(
-                        choices=samples,
-                        value=samples[0],
+                        choices=default_questions,
+                        value=default_questions[0] if default_questions else None,
                         label="Вопрос из регламента",
+                    )
+                    trap_note = gr.Markdown(
+                        "В регламенте нет ответа, ожидается отказ."
+                        if default_category == "trap"
+                        else "",
+                        visible=default_category == "trap",
                     )
                     example_button = gr.Button("Подставить и спросить")
                 else:
+                    category_dropdown = None
                     example_dropdown = None
+                    trap_note = None
                     example_button = None
 
                 clear_button = gr.Button("Очистить чат")
@@ -259,6 +307,20 @@ def build_ui(
                 "",
             )
 
+        def update_examples(category_value: str):
+            question_values = example_choices(queries, category_value)
+            is_trap = category_value == "trap"
+            return (
+                gr.update(
+                    choices=question_values,
+                    value=question_values[0] if question_values else None,
+                ),
+                gr.update(
+                    value="В регламенте нет ответа, ожидается отказ." if is_trap else "",
+                    visible=is_trap,
+                ),
+            )
+
         inputs = [question_box, chatbot, top_k, alpha, method, expand_abbrev, show_context]
         outputs = [chatbot, meta_md, sources_md, context_acc, context_code, llm_status]
 
@@ -269,6 +331,12 @@ def build_ui(
                 fn=handle_question,
                 inputs=[example_dropdown, *inputs[1:]],
                 outputs=outputs,
+            )
+        if category_dropdown is not None and example_dropdown is not None and trap_note is not None:
+            category_dropdown.change(
+                fn=update_examples,
+                inputs=category_dropdown,
+                outputs=[example_dropdown, trap_note],
             )
 
         clear_button.click(

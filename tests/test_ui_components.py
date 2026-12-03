@@ -2,7 +2,9 @@
 
 import unittest
 
+from onpz_rag.config import load_settings
 from onpz_rag.domain.models import LLMStatus, SourceCard
+from onpz_rag.ui.app import category_choices, example_choices, load_example_queries
 from onpz_rag.ui.components import (
     build_assistant_content,
     format_llm_status,
@@ -72,6 +74,13 @@ class UIComponentsTest(unittest.TestCase):
     def test_llm_status_formatting(self) -> None:
         self.assertIn("🟢", format_llm_status(LLMStatus(ok=True, model="t-lite")))
         self.assertIn("🔴", format_llm_status(LLMStatus(ok=False, error="timeout")))
+
+    def test_example_queries_and_categories_load_all_items(self) -> None:
+        queries = load_example_queries(load_settings().eval_dataset_path)
+        self.assertEqual(len(queries), 25)
+        categories = category_choices(queries)
+        self.assertEqual(len(categories), 5)
+        self.assertEqual(len(example_choices(queries, "trap")), 3)
 
 
 if __name__ == "__main__":
