@@ -185,6 +185,10 @@ Models/
 models/
 *.gguf
 
+# Generated index and evaluation run artifacts
+data/index/
+eval/runs/
+
 # Local llama.cpp build (not committed)
 tools/llama.cpp/
 
